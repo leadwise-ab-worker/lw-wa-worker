@@ -22,6 +22,7 @@ jobs:
       - name: run worker
         env:
           LW_KEYS: ${{ secrets.LW_KEYS }}
+          WA_ADMIN: ${{ secrets.WA_ADMIN }}
           SUPA_URL: https://pyzkyadxhutrodvotczz.supabase.co
           SUPA_ANON: sb_publishable_IQ1GPJQixAarCoDhjskVvw_bt3k_N0-
         run: timeout 350m node index.js || true
