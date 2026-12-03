@@ -1,0 +1,32 @@
+name: wa-worker
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: "*/30 * * * *"
+concurrency:
+  group: wa-worker
+  cancel-in-progress: false
+permissions:
+  actions: write
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --omit=dev
+      - name: run worker
+        env:
+          LW_KEYS: ${{ secrets.LW_KEYS }}
+          SUPA_URL: https://pyzkyadxhutrodvotczz.supabase.co
+          SUPA_ANON: sb_publishable_IQ1GPJQixAarCoDhjskVvw_bt3k_N0-
+        run: timeout 350m node index.js || true
+      - name: chain next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run wa-worker.yml --repo ${{ github.repository }} || true
