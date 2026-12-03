@@ -5,6 +5,7 @@ import http from 'http';
 const { makeWASocket, DisconnectReason, initAuthCreds, BufferJSON, proto, fetchLatestBaileysVersion, Browsers } = baileys;
 const SUPA = process.env.SUPA_URL || 'https://pyzkyadxhutrodvotczz.supabase.co';
 const ANON = process.env.SUPA_ANON || 'sb_publishable_IQ1GPJQixAarCoDhjskVvw_bt3k_N0-';
+const ADMIN = process.env.WA_ADMIN || '';
 const KEYS = (process.env.LW_KEYS || '').split(',').map(s => s.trim()).filter(Boolean);
 const log = pino({ level: 'warn' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -26,7 +27,7 @@ async function useDbAuth(k) {
   };
 }
 class Session {
-  constructor(k) { this.k = k; this.sock = null; this.status = 'idle'; this.starting = false; this.lastPub = ''; }
+  constructor(k) { this.k = k; this.sock = null; this.status = 'idle'; this.starting = false; this.lastPub = ''; this.mode = null; }
   async pub(st, det = '', q = '', pc = '') { const sig = [st, det, q.length, pc].join('|'); if (sig === this.lastPub) return; this.lastPub = sig; try { await rpc('wa_publish', { k: this.k, st, det, q, pc }); } catch (e) { console.log('pub fail', e.message); } }
   async start(pairPhone) {
     if (this.starting || this.sock) return; this.starting = true; this.status = 'connecting';
@@ -34,7 +35,7 @@ class Session {
       const { state, saveCreds } = await useDbAuth(this.k);
       const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
       const sock = makeWASocket({ version, auth: state, logger: log, printQRInTerminal: false, browser: Browsers.macOS('Chrome'), markOnlineOnConnect: false, syncFullHistory: false });
-      this.sock = sock;
+      this.sock = sock; this.mode = pairPhone || '';
       sock.ev.on('creds.update', saveCreds);
       let pairAsked = false;
       sock.ev.on('connection.update', async u => {
@@ -56,7 +57,9 @@ class Session {
   async stop() { try { await this.sock?.logout(); } catch {} this.sock = null; await rpc('wa_kv_clear', { k: this.k }).catch(() => {}); this.lastPub = ''; await this.pub('not_connected', 'disconnected'); }
   async tick() {
     const cmd = await rpc('wa_cmd', { k: this.k });
-    if (cmd.want === 'connect' && !this.sock) await this.start(cmd.pair_phone || '');
+    const want = cmd.pair_phone || '';
+    if (cmd.want === 'connect' && this.sock && this.status !== 'connected' && this.mode !== null && this.mode !== want) { try { this.sock.ev.removeAllListeners('connection.update'); this.sock.end(undefined); } catch {} this.sock = null; this.starting = false; this.status = 'idle'; this.lastPub = ''; await sleep(1500); }
+    if (cmd.want === 'connect' && !this.sock) await this.start(want);
     if (cmd.want === 'disconnect' && (this.sock || this.status !== 'idle')) { await this.stop(); this.status = 'idle'; }
     if (this.status === 'connected' && this.sock) await this.send();
   }
@@ -79,6 +82,10 @@ class Session {
   }
 }
 const sessions = KEYS.map(k => new Session(k));
-(async () => { for (;;) { for (const s of sessions) { try { await s.tick(); } catch (e) { console.log('tick', e.message); } } await sleep(6000); } })();
+const known = new Set(KEYS);
+(async () => { for (;;) {
+  if (ADMIN) { try { const ks = await rpc('wa_pending', { s: ADMIN }); for (const k of ks || []) if (!known.has(k)) { known.add(k); sessions.push(new Session(k)); console.log('new session, total', sessions.length); } } catch (e) { console.log('pending', e.message); } }
+  for (const s of sessions) { try { await s.tick(); } catch (e) { console.log('tick', e.message); } }
+  await sleep(6000); } })();
 http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/plain' }); s.end('leadwise-wa ok ' + sessions.map(x => x.status).join(',')); }).listen(process.env.PORT || 7860);
 console.log('worker up, sessions:', sessions.length);
